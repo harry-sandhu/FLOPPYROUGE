@@ -56,6 +56,9 @@ struct Boss {
     float vortexPullTimeRemaining = 0.0f;
     bool isDragonFinale = false;
     float mirrorPhaseTimer = 2.6f;
+    float trailTimer = 0.0f;
+    float blinkTimer = 1.8f;
+    bool enrageApplied = false;
 
     bool isCharging = false;
     Vec2 chargeDir = { 0.0f, 0.0f };

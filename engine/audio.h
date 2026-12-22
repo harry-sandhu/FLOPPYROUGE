@@ -14,7 +14,9 @@ enum class Cue {
     BOMB_EXPLODE,
     ROOM_CLEAR,
     TELEPORT,
-    DEATH
+    DEATH,
+    BOSS_INTRO,
+    BOSS_DEFEAT
 };
 
 bool Init();

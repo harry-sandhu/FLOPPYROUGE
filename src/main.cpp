@@ -12,6 +12,7 @@
 #include "../engine/window.h"
 #include "../engine/renderer.h"
 #include "../engine/audio.h"
+#include "../engine/music_synth.h"
 #include "../engine/input.h"
 #include "../engine/core/timer.h"
 #include "../engine/core/rng.h"
@@ -180,16 +181,16 @@ namespace {
         return MakeGridSprite(sheet, slot, 6, 4);
     }
 
-    Renderer::Sprite EnemySprite(int enemyIndex) {
+    Renderer::Sprite EnemySprite(int enemyIndex, int frame = 0) {
         int sheet = SHEET_ENEMIES_1 + std::clamp(enemyIndex / 24, 0, 6);
         int slot = enemyIndex % 24;
-        return MakeGridSprite(sheet, slot, 6, 4);
+        return MakeGridSprite(sheet, frame * 24 + slot, 6, 12);
     }
 
-    Renderer::Sprite BossSprite(int bossIndex) {
+    Renderer::Sprite BossSprite(int bossIndex, int frame = 0) {
         int sheet = SHEET_BOSSES_1 + std::clamp(bossIndex / 12, 0, 2);
         int slot = bossIndex % 12;
-        return Renderer::MakeGridSprite(sheet, slot, 4, 3);
+        return Renderer::MakeGridSprite(sheet, frame * 12 + slot, 4, 9);
     }
 
     void LoadSpriteSheets() {
@@ -464,6 +465,7 @@ namespace Music {
         int completedLoops = 0;
         int loopsBeforeSwitch = 5;
         bool active = false;
+        bool bossMode = false;
 
         void Send(const char* command) {
             mciSendStringA(command, nullptr, 0, nullptr);
@@ -489,7 +491,7 @@ namespace Music {
     }
 
     void Update() {
-        if (!active) return;
+        if (!active || bossMode) return;
         char mode[32] = {};
         if (mciSendStringA("status floppy_rogue_music mode", mode, sizeof(mode), nullptr) != 0) return;
         if (std::strcmp(mode, "stopped") != 0) return;
@@ -503,7 +505,25 @@ namespace Music {
         }
     }
 
+    // Boss fights hand off from the MCI-streamed ambient MP3 to the zero-asset-byte
+    // procedural chiptune theme (engine/music_synth.*), then hand back on defeat.
+    void EnterBossFight() {
+        if (bossMode) return;
+        bossMode = true;
+        Send("stop floppy_rogue_music");
+        MusicSynth::Play();
+    }
+
+    void ExitBossFight() {
+        if (!bossMode) return;
+        bossMode = false;
+        MusicSynth::Stop();
+        PlayCurrent();
+    }
+
     void Shutdown() {
+        if (bossMode) MusicSynth::Stop();
+        bossMode = false;
         if (active) Send("close floppy_rogue_music");
         active = false;
     }
@@ -614,6 +634,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         bombs.clear();
         boss = Boss{};
         boss.alive = false;
+        Music::ExitBossFight();
     };
 
     auto BeginFloorTransition = [&]() {
@@ -902,6 +923,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         deathParticles.clear();
         boss = Boss{};
         boss.alive = false;
+        Music::ExitBossFight();
 
         auto DoorCenter = [&](int dir) -> Vec2 {
             if (dir == 0) return { room.x + room.width * 0.5f, room.y + 1.0f };
@@ -1011,6 +1033,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
             if (boss.isDragonFinale) {
                 boss.pos = { 136.0f, 18.0f };
             }
+            Music::EnterBossFight();
+            Audio::Play(Audio::Cue::BOSS_INTRO);
        } else if (room.type == RoomType::TREASURE && !room.lootGranted) {
             SpawnTreasurePickups(dungeon.CurrentRoom());
             dungeon.CurrentRoom().lootGranted = true;
@@ -1312,6 +1336,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                     deathParticles.clear();
                     boss = Boss{};
                     boss.alive = false;
+                    Music::ExitBossFight();
                     return true;
             }
         }
@@ -1376,7 +1401,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
             if (dx * dx + dy * dy <= radiusSq) {
                 boss.hp -= 4;
                 boss.hitFlashTimer = 0.12f;
-                if (boss.hp <= 0) { boss.hp = 0; boss.alive = false; }
+                if (boss.hp <= 0) {
+                    boss.hp = 0;
+                    boss.alive = false;
+                    Music::ExitBossFight();
+                    Audio::Play(Audio::Cue::BOSS_DEFEAT);
+                }
             }
         }
 
@@ -1935,8 +1965,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                             boss.hp -= bombDamage;
                             boss.hitFlashTimer = 0.12f;
 
-                            if (boss.hp <= 0)
+                            if (boss.hp <= 0) {
                                 boss.alive = false;
+                                Music::ExitBossFight();
+                                Audio::Play(Audio::Cue::BOSS_DEFEAT);
+                            }
                         }
                     }
                 }
@@ -2125,6 +2158,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                     if (bossWasAlive && !boss.alive) {
                         SpawnDeathBurst({ boss.pos.x + boss.w * 0.5f, boss.pos.y + boss.h * 0.5f }, 0xFFFFE066, 18);
                         AddHitStop(0.16f);
+                        Music::ExitBossFight();
+                        Audio::Play(Audio::Cue::BOSS_DEFEAT);
                     }
 
                     if (boss.alive) {
@@ -2583,7 +2618,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                     if (enemyIndex >= 0) {
                         float enemyBob = std::sin(enemy.animClock * 4.0f) * 1.0f;
                         float enemyPulse = 1.0f + 0.08f * (0.5f + 0.5f * std::sin(enemy.animClock * 5.0f));
-                        DrawCenteredSprite(EnemySprite(enemyIndex),
+                        static const int kAnimCycle[4] = { 0, 1, 0, 2 };
+                        int enemyFrame = kAnimCycle[(int)(enemy.animClock * 6.0f) % 4];
+                        DrawCenteredSprite(EnemySprite(enemyIndex, enemyFrame),
                                            enemy.pos.x + enemy.w * 0.5f,
                                            enemy.pos.y + enemy.h * 0.5f + enemyBob,
                                            enemy.w * enemyVisualScale,
@@ -2615,7 +2652,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
             if (boss.variant >= 0) {
                 float bossBob = std::sin(boss.animClock * 3.1f) * 2.0f;
                 float bossPulse = 1.0f + 0.16f * (0.5f + 0.5f * std::sin(boss.animClock * 4.4f));
-                DrawCenteredSprite(BossSprite(boss.variant),
+                static const int kBossAnimCycle[4] = { 0, 1, 0, 2 };
+                int bossFrame = kBossAnimCycle[(int)(boss.animClock * 5.0f) % 4];
+                DrawCenteredSprite(BossSprite(boss.variant, bossFrame),
                                    boss.pos.x + boss.w * 0.5f,
                                    boss.pos.y + boss.h * 0.5f + bossBob,
                                    std::max(38.0f, boss.w * bossVisualScale),

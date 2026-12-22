@@ -392,6 +392,16 @@ void Update(Boss& boss, Vec2 playerPos, float dt, std::vector<Projectile>& bossP
     const BossTemplate* templateData = BossDatabase::Get(boss.variant % std::max(1, BossDatabase::Count()));
     float phase2Ratio = templateData ? templateData->phase2HpRatio : 0.5f;
 
+    // Enrage: Emberlord speeds up and attacks faster the lower its HP gets,
+    // a continuous burn-down frenzy rather than a single phase-2 jump.
+    if (templateData && std::strcmp(templateData->name, "Emberlord") == 0) {
+        float hpRatio = boss.maxHp > 0 ? (float)boss.hp / (float)boss.maxHp : 1.0f;
+        float enrage = 1.0f + (1.0f - std::clamp(hpRatio, 0.0f, 1.0f)) * 0.6f;
+        boss.driftSpeed = templateData->driftSpeed * enrage;
+        boss.attackCooldownPhase1 = templateData->attackCooldownPhase1 / enrage;
+        boss.attackCooldownPhase2 = templateData->attackCooldownPhase2 / enrage;
+    }
+
     if (boss.phase == 1 && boss.hp <= (int)std::lround((float)boss.maxHp * phase2Ratio)) {
         boss.phase = 2;
     }
@@ -464,6 +474,28 @@ void Update(Boss& boss, Vec2 playerPos, float dt, std::vector<Projectile>& bossP
             // turning into a stationary bullet-hell turret the player has
             // to approach on their own terms instead of kiting.
             dir = { 0.0f, 0.0f };
+        } else if (std::strcmp(templateData->name, "Hollowqueen") == 0) {
+            // Drift Reversal: keeps circling rather than closing in once
+            // it's near the player - a queen who commands from a distance
+            // instead of a monster that charges straight in.
+            Vec2 tangent = { -dir.y, dir.x };
+            float dx = playerPos.x - boss.pos.x;
+            float dy = playerPos.y - boss.pos.y;
+            float orbitBias = (dx * dx + dy * dy < 70.0f * 70.0f) ? 0.85f : 0.35f;
+            dir = Normalize({ dir.x * (1.0f - orbitBias) + tangent.x * orbitBias,
+                               dir.y * (1.0f - orbitBias) + tangent.y * orbitBias });
+        } else if (std::strcmp(templateData->name, "Nullsire") == 0) {
+            // Blink Step: instead of smooth movement it periodically snaps
+            // to a new point near the player, scattering by the golden
+            // angle so it never blinks to the same spot twice in a row.
+            boss.blinkTimer -= dt;
+            if (boss.blinkTimer <= 0.0f) {
+                boss.blinkTimer = 1.6f;
+                float angle = (float)boss.attackIndex * 2.399963f;
+                boss.pos.x = playerPos.x + std::cos(angle) * 40.0f;
+                boss.pos.y = playerPos.y + std::sin(angle) * 40.0f;
+            }
+            dir = { 0.0f, 0.0f };
         }
     }
     float slowScale = (boss.stickyTimer > 0.0f) ? boss.stickySpeedMultiplier : 1.0f;
@@ -471,6 +503,17 @@ void Update(Boss& boss, Vec2 playerPos, float dt, std::vector<Projectile>& bossP
     boss.pos.y += dir.y * boss.driftSpeed * slowScale * dt;
     if (boss.isDragonFinale) {
         if (boss.pos.y > 82.0f) boss.pos.y = 82.0f;
+    }
+
+    // Icy Wake: Frostgrip leaves a trail of hazard patches behind it as it
+    // moves, so the floor itself becomes dangerous instead of only its
+    // direct attacks - forces constant repositioning around the room.
+    if (templateData && std::strcmp(templateData->name, "Frostgrip") == 0) {
+        boss.trailTimer -= dt;
+        if (boss.trailTimer <= 0.0f) {
+            boss.trailTimer = 0.9f;
+            DropFloorHazard(boss, boss.pos);
+        }
     }
 
     if (boss.attackDelayRemaining <= 0.0f) {

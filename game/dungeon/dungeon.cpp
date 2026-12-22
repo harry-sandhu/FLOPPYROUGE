@@ -1353,6 +1353,28 @@ bool Dungeon::Generate(uint32_t seed, int floorNumber) {
             }
         }
 
+        // Weight toward the current floor's own tier instead of sampling
+        // uniformly across every tier unlocked so far - otherwise a floor-4
+        // boss room is just as likely to hand back a tier-1 boss as the
+        // tier-4 one it's meant to show. Shared by both the per-theme
+        // curated pool and the generic fallback pool below.
+        auto WeightedPickByTier = [&](const std::vector<int>& candidates) -> int {
+            std::vector<std::pair<int, int>> weighted;
+            for (int v : candidates) {
+                int weight = std::max(1, 8 - std::abs(BOSS_VARIANT_TIER[v] - currentFloor) * 2);
+                weighted.push_back({ v, weight });
+            }
+            if (weighted.empty()) return -1;
+            int totalWeight = 0;
+            for (const auto& w : weighted) totalWeight += w.second;
+            int roll = RNG::Range(0, totalWeight - 1);
+            for (const auto& w : weighted) {
+                roll -= w.second;
+                if (roll < 0) return w.first;
+            }
+            return weighted.back().first;
+        };
+
         auto PickBossVariantForTheme = [&](const DungeonThemeProfile& profile) {
             std::vector<int> themedVariants;
             if (profile.bossPools[0] != '\0') {
@@ -1367,35 +1389,26 @@ bool Dungeon::Generate(uint32_t seed, int floorNumber) {
                     *end = '\0';
                     int bossIndex = BossDatabase::IndexOf(token);
                     if (bossIndex >= 0 && !MetaProgression::IsBossUnlocked(token)) bossIndex = -1;
+                    // Curated per-theme pools still need to respect the
+                    // floor's tier cap - a theme's list can include late-game
+                    // bosses that shouldn't appear on an early floor.
+                    if (bossIndex >= 0 && BOSS_VARIANT_TIER[bossIndex] > currentFloor) bossIndex = -1;
                     if (bossIndex >= 0) themedVariants.push_back(bossIndex);
                     token = std::strtok(nullptr, ",");
                 }
             }
 
-            if (themedVariants.empty()) {
-                // Weight toward the current floor's own tier instead of
-                // sampling uniformly across every tier unlocked so far -
-                // otherwise a floor-4 boss room is just as likely to hand
-                // back a tier-1 boss as the floor-4 one it's meant to show.
-                std::vector<std::pair<int, int>> weighted;
-                for (int v = 0; v < MAX_BOSS_TEMPLATES; ++v) {
-                    if (BOSS_VARIANT_TIER[v] > currentFloor) continue;
-                    int weight = std::max(1, 8 - std::abs(BOSS_VARIANT_TIER[v] - currentFloor) * 2);
-                    weighted.push_back({ v, weight });
-                }
-                if (!weighted.empty()) {
-                    int totalWeight = 0;
-                    for (const auto& w : weighted) totalWeight += w.second;
-                    int roll = RNG::Range(0, totalWeight - 1);
-                    for (const auto& w : weighted) {
-                        roll -= w.second;
-                        if (roll < 0) return w.first;
-                    }
-                    return weighted.back().first;
-                }
+            if (!themedVariants.empty()) {
+                int pick = WeightedPickByTier(themedVariants);
+                if (pick >= 0) return pick;
             }
-            if (themedVariants.empty()) return 0;
-            return themedVariants[RNG::Range(0, (int)themedVariants.size() - 1)];
+
+            std::vector<int> allEligible;
+            for (int v = 0; v < MAX_BOSS_TEMPLATES; ++v) {
+                if (BOSS_VARIANT_TIER[v] <= currentFloor) allEligible.push_back(v);
+            }
+            int pick = WeightedPickByTier(allEligible);
+            return pick >= 0 ? pick : 0;
         };
 
         DungeonThemeProfile effectiveThemeProfile = themeProfile;

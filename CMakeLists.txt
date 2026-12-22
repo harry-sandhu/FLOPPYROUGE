@@ -9,6 +9,7 @@ add_executable(FloppyRogue WIN32
     engine/window.cpp
     engine/renderer.cpp
     engine/audio.cpp
+    engine/music_synth.cpp
     engine/input.cpp
     engine/collision.cpp
     engine/text.cpp
