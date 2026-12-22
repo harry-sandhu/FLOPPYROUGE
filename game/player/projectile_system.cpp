@@ -436,6 +436,7 @@ void UpdateAndCollideVsEnemy(std::vector<Projectile>& projectiles, std::vector<E
 
                     if (dx * dx + dy * dy <= splashRadiusSq) {
                         other.hp -= std::max(1, dmg / 2);
+                        other.hitFlashTimer = 0.12f;
 
                         if (other.hp <= 0) {
                             other.alive = false;
@@ -479,6 +480,7 @@ void UpdateAndCollideVsEnemy(std::vector<Projectile>& projectiles, std::vector<E
                     if (!best) break;
 
                     best->hp -= std::max(1, (int)std::lround(jumpDamage));
+                    best->hitFlashTimer = 0.12f;
 
                     // Chain + Mark: every chained target receives a mark stack.
                     if (p.marking) {
@@ -537,6 +539,7 @@ void UpdateAndCollideVsEnemy(std::vector<Projectile>& projectiles, std::vector<E
     }
 
     if (wasAlive && !enemy.alive) {
+        Audio::Play(Audio::Cue::DEATH);
         if (enemy.specialType == EnemySpecialType::REINFORCER) {
             for (int i = 0; i < 2; ++i) {
                 Vec2 offset = { (float)(i * 10 - 5), (float)(i * 6 - 3) };
@@ -629,7 +632,8 @@ bool UpdateAndCollideVsPlayer(std::vector<Projectile>& projectiles, Player& play
 }
 
 void UpdateAndCollideVsBoss(std::vector<Projectile>& projectiles, Boss& boss, float projectileSize, float dt,
-                             Player* player) {
+                             Player* player, std::vector<Enemy>* roomEnemies) {
+    std::vector<Projectile> splitSpawns;
     for (auto& p : projectiles) {
         if (!p.alive) continue;
         if (boss.alive && p.alive && Collision::CheckAABB(p.GetRect(projectileSize), boss.GetRect())) {
@@ -653,10 +657,84 @@ void UpdateAndCollideVsBoss(std::vector<Projectile>& projectiles, Boss& boss, fl
             }
 
             if (p.poison && p.explosive) {
-                // Toxic Blast has no room-wide splash target here, so the
-                // boss takes the same "poison makes the explosion better"
-                // payoff as a direct bonus hit.
+                // Toxic Blast: the boss itself has no splash target, so it
+                // takes the same "poison makes the explosion better" payoff
+                // as a direct bonus hit, on top of any splash onto adds below.
                 boss.hp -= std::max(1, (int)std::lround(dmg * 0.3f));
+            }
+
+            // Explosive: splash onto any adds standing near the boss, same
+            // radius rules as hitting a regular enemy.
+            if (p.explosive && roomEnemies) {
+                float splashRadius = 18.0f;
+                if (p.kind == ProjectileKind::ROCKET) splashRadius = 28.0f;
+                if (p.poison) splashRadius *= 1.3f;
+                const float splashRadiusSq = splashRadius * splashRadius;
+                const Vec2 center = { boss.pos.x + boss.w * 0.5f, boss.pos.y + boss.h * 0.5f };
+
+                for (Enemy& other : *roomEnemies) {
+                    if (!other.alive) continue;
+                    Vec2 otherCenter = { other.pos.x + other.w * 0.5f, other.pos.y + other.h * 0.5f };
+                    float dx = otherCenter.x - center.x;
+                    float dy = otherCenter.y - center.y;
+                    if (dx * dx + dy * dy <= splashRadiusSq) {
+                        other.hp -= std::max(1, dmg / 2);
+                        other.hitFlashTimer = 0.12f;
+                        if (other.hp <= 0) {
+                            other.alive = false;
+                        } else if (p.poison) {
+                            ApplyPoison(other, std::max(1, dmg / 3));
+                        }
+                    }
+                }
+            }
+
+            // Gravity/Vortex: pull any adds near the boss toward the impact,
+            // same crowd-control payoff as hitting a regular enemy.
+            if ((p.gravity || p.vortex) && roomEnemies) {
+                const Vec2 center = { boss.pos.x + boss.w * 0.5f, boss.pos.y + boss.h * 0.5f };
+                float radius = p.vortex ? 40.0f : 22.0f;
+                float pull = p.vortex ? 14.0f : 6.0f;
+                ApplyGravityPulse(*roomEnemies, center, radius, pull);
+            }
+
+            // Chain: lightning jumps from the boss to nearby adds, just like
+            // chaining between regular enemies.
+            if (p.chain && roomEnemies) {
+                const int maxJumps = 3;
+                float jumpDamage = (float)dmg;
+                Vec2 fromCenter = { boss.pos.x + boss.w * 0.5f, boss.pos.y + boss.h * 0.5f };
+                const float chainRadiusSq = 45.0f * 45.0f;
+                for (int jump = 0; jump < maxJumps; ++jump) {
+                    jumpDamage *= 0.6f;
+                    Enemy* best = nullptr;
+                    float bestDistSq = 0.0f;
+                    for (Enemy& other : *roomEnemies) {
+                        if (!other.alive) continue;
+                        Vec2 otherCenter = { other.pos.x + other.w * 0.5f, other.pos.y + other.h * 0.5f };
+                        float dx = otherCenter.x - fromCenter.x;
+                        float dy = otherCenter.y - fromCenter.y;
+                        float distSq = dx * dx + dy * dy;
+                        if (distSq > chainRadiusSq) continue;
+                        if (!best || distSq < bestDistSq) {
+                            best = &other;
+                            bestDistSq = distSq;
+                        }
+                    }
+                    if (!best) break;
+
+                    best->hp -= std::max(1, (int)std::lround(jumpDamage));
+                    best->hitFlashTimer = 0.12f;
+                    if (p.marking) {
+                        best->markStacks++;
+                        if (best->markStacks >= 5) {
+                            best->markStacks = 0;
+                            best->hp -= std::max(4, (int)jumpDamage);
+                        }
+                    }
+                    if (best->hp <= 0) best->alive = false;
+                    fromCenter = { best->pos.x + best->w * 0.5f, best->pos.y + best->h * 0.5f };
+                }
             }
 
             if (p.marking) {
@@ -667,12 +745,8 @@ void UpdateAndCollideVsBoss(std::vector<Projectile>& projectiles, Boss& boss, fl
                 }
             }
 
-            if (p.chain && p.marking) {
-                boss.markStacks++;
-                if (boss.markStacks >= 5) {
-                    boss.markStacks = 0;
-                    boss.hp -= std::max(4, dmg);
-                }
+            if (p.splitOnImpact) {
+                SpawnSplitChildren(splitSpawns, p, p.pos);
             }
 
             if (p.lifesteal && boss.hp <= 0 && player) {
@@ -700,8 +774,16 @@ void UpdateAndCollideVsBoss(std::vector<Projectile>& projectiles, Boss& boss, fl
                 }
             }
 
-            if (boss.hp <= 0) { boss.hp = 0; boss.alive = false; }
+            if (boss.hp <= 0) {
+                boss.hp = 0;
+                if (boss.alive) Audio::Play(Audio::Cue::DEATH);
+                boss.alive = false;
+            }
         }
+    }
+
+    if (!splitSpawns.empty()) {
+        projectiles.insert(projectiles.end(), splitSpawns.begin(), splitSpawns.end());
     }
 
     projectiles.erase(
@@ -772,6 +854,7 @@ void UpdateOrbiters(Player& player, float dt, std::vector<Enemy>* roomEnemies, B
                     float dy = center.y - orbPos.y;
                     if (dx * dx + dy * dy <= hitRadiusSq) {
                         enemy.hp -= o.damage;
+                        enemy.hitFlashTimer = 0.12f;
                         if (enemy.hp <= 0) enemy.alive = false;
                         o.hitCooldown = hitCooldownDuration;
                         break;
@@ -784,6 +867,7 @@ void UpdateOrbiters(Player& player, float dt, std::vector<Enemy>* roomEnemies, B
                 float dy = center.y - orbPos.y;
                 if (dx * dx + dy * dy <= hitRadiusSq) {
                     boss->hp -= o.damage;
+                    boss->hitFlashTimer = 0.12f;
                     if (boss->hp <= 0) { boss->hp = 0; boss->alive = false; }
                     o.hitCooldown = hitCooldownDuration;
                 }

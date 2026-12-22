@@ -147,7 +147,14 @@ Sprite MakeScaledSprite(int sheetId, int x, int y, int w, int h, int referenceW,
     return MakeSprite(sheetId, left, top, right - left, bottom - top);
 }
 
-void DrawSprite(const Sprite& sprite, int x, int y, int w, int h, bool flipX) {
+namespace {
+    uint8_t Tint(uint8_t channel, float brightness) {
+        int v = (int)(channel * brightness + 0.5f);
+        return (uint8_t)std::clamp(v, 0, 255);
+    }
+}
+
+void DrawSprite(const Sprite& sprite, int x, int y, int w, int h, bool flipX, float brightness) {
     const Sheet* sheet = GetSheet(sprite.sheet);
     if (!sheet || sheet->pixels.empty() || sprite.w <= 0 || sprite.h <= 0) return;
     for (int dy = 0; dy < h; ++dy) {
@@ -159,6 +166,12 @@ void DrawSprite(const Sprite& sprite, int x, int y, int w, int h, bool flipX) {
             uint32_t px = sheet->pixels[sy * sheet->width + sx];
             uint8_t alpha = (uint8_t)(px >> 24);
             if (alpha == 0) continue;
+            if (brightness != 1.0f) {
+                uint8_t r = Tint((uint8_t)(px >> 16), brightness);
+                uint8_t g = Tint((uint8_t)(px >> 8), brightness);
+                uint8_t b = Tint((uint8_t)px, brightness);
+                px = (uint32_t(alpha) << 24) | (uint32_t(r) << 16) | (uint32_t(g) << 8) | uint32_t(b);
+            }
 
             int destX = x + dx - sprite.pivotX;
             int destY = y + dy - sprite.pivotY;

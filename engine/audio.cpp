@@ -97,6 +97,7 @@ void Play(Cue cue) {
         case Cue::BOMB_EXPLODE:  PlayTone(75.0f, 260, 0.35f, true, -25.0f); break;
         case Cue::ROOM_CLEAR:    PlayTone(520.0f, 180, 0.22f, false, 420.0f); break;
         case Cue::TELEPORT:      PlayTone(900.0f, 170, 0.20f, false, -500.0f); break;
+        case Cue::DEATH:         PlayTone(220.0f, 150, 0.26f, true, -160.0f); break;
     }
 }
 

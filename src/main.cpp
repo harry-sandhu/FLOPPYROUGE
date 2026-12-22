@@ -189,10 +189,7 @@ namespace {
     Renderer::Sprite BossSprite(int bossIndex) {
         int sheet = SHEET_BOSSES_1 + std::clamp(bossIndex / 12, 0, 2);
         int slot = bossIndex % 12;
-        int col = slot % 4;
-        int row = slot / 4;
-        // Boss sheets are 4x3 portrait cards, with the name in the bottom band.
-        return Renderer::MakeScaledSprite(sheet, col * 362, row * 362, 362, 315, 1448, 1086);
+        return Renderer::MakeGridSprite(sheet, slot, 4, 3);
     }
 
     void LoadSpriteSheets() {
@@ -244,11 +241,11 @@ namespace {
         }
     }
 
-    void DrawCenteredSprite(const Renderer::Sprite& sprite, float centerX, float centerY, float w, float h, Vec2 shakeOffset, bool flipX = false) {
+    void DrawCenteredSprite(const Renderer::Sprite& sprite, float centerX, float centerY, float w, float h, Vec2 shakeOffset, bool flipX = false, float brightness = 1.0f) {
         Renderer::DrawSprite(sprite,
                              (int)(centerX - w * 0.5f + shakeOffset.x),
                              (int)(centerY - h * 0.5f + shakeOffset.y),
-                             (int)w, (int)h, flipX);
+                             (int)w, (int)h, flipX, brightness);
     }
 
     void ResolvePlayerSolidCollision(Player& player, const Rect& obstacleRect) {
@@ -546,6 +543,16 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     float screenShakeTimer = 0.0f;
     float screenShakeStrength = 0.0f;
     float worldTime = 0.0f;
+    float hitStopTimer = 0.0f;
+
+    struct DeathParticle {
+        Vec2 pos;
+        Vec2 vel;
+        float life;
+        float maxLife;
+        uint32_t color;
+    };
+    std::vector<DeathParticle> deathParticles;
 
     const float invincibleDuration = 0.75f;
     const float projectileSize = 3.0f;
@@ -573,6 +580,24 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         screenShakeStrength = std::max(screenShakeStrength, strength);
     };
 
+    auto AddHitStop = [&](float duration) {
+        hitStopTimer = std::max(hitStopTimer, duration);
+    };
+
+    auto SpawnDeathBurst = [&](Vec2 center, uint32_t color, int count = 7) {
+        for (int i = 0; i < count; ++i) {
+            float angle = RNG::Range(0.0f, 6.2831853f);
+            float speed = RNG::Range(24.0f, 60.0f);
+            DeathParticle particle;
+            particle.pos = center;
+            particle.vel = { std::cos(angle) * speed, std::sin(angle) * speed };
+            particle.maxLife = RNG::Range(0.25f, 0.42f);
+            particle.life = particle.maxLife;
+            particle.color = color;
+            deathParticles.push_back(particle);
+        }
+    };
+
     float floorTransitionTimer = 0.0f;
     float roomClearedTimer = 0.0f;
     int floorTransitionFloor = 1;
@@ -585,6 +610,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         enemies.clear();
         enemyShots.clear();
         playerShots.clear();
+        deathParticles.clear();
         bombs.clear();
         boss = Boss{};
         boss.alive = false;
@@ -873,6 +899,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         enemies.clear();
         enemyShots.clear();
         playerShots.clear();
+        deathParticles.clear();
         boss = Boss{};
         boss.alive = false;
 
@@ -1282,6 +1309,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                     enemies.clear();
                     enemyShots.clear();
                     playerShots.clear();
+                    deathParticles.clear();
                     boss = Boss{};
                     boss.alive = false;
                     return true;
@@ -1336,6 +1364,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
             float dy = enemyCenter.y - center.y;
             if (dx * dx + dy * dy <= radiusSq) {
                 enemy.hp -= 4;
+                enemy.hitFlashTimer = 0.12f;
                 if (enemy.hp <= 0) enemy.alive = false;
             }
         }
@@ -1346,6 +1375,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
             float dy = bossCenter.y - center.y;
             if (dx * dx + dy * dy <= radiusSq) {
                 boss.hp -= 4;
+                boss.hitFlashTimer = 0.12f;
                 if (boss.hp <= 0) { boss.hp = 0; boss.alive = false; }
             }
         }
@@ -1653,6 +1683,10 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 
     while (Window::PollEvents()) {
         float dt = timer.Tick();
+        if (hitStopTimer > 0.0f) {
+            hitStopTimer -= dt;
+            dt *= 0.05f; // brief freeze-frame on a big hit, not a hard stall
+        }
         Input::Update();
         Music::Update();
 
@@ -1685,6 +1719,18 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                 if (enemy.hitFlashTimer > 0.0f) enemy.hitFlashTimer = std::max(0.0f, enemy.hitFlashTimer - dt);
             }
             if (boss.hitFlashTimer > 0.0f) boss.hitFlashTimer = std::max(0.0f, boss.hitFlashTimer - dt);
+            for (auto& particle : deathParticles) {
+                particle.life -= dt;
+                particle.pos.x += particle.vel.x * dt;
+                particle.pos.y += particle.vel.y * dt;
+                particle.vel.x *= 0.90f;
+                particle.vel.y *= 0.90f;
+            }
+            deathParticles.erase(
+                std::remove_if(deathParticles.begin(), deathParticles.end(),
+                    [](const DeathParticle& p) { return p.life <= 0.0f; }),
+                deathParticles.end()
+            );
             if (roomClearedTimer > 0.0f) {
                 roomClearedTimer -= dt;
                 if (roomClearedTimer < 0.0f) roomClearedTimer = 0.0f;
@@ -1848,9 +1894,10 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
             
                         if (dx * dx + dy * dy <=
                             bombExplosionRadius * bombExplosionRadius) {
-            
+
                             enemy.hp -= bombDamage;
-            
+                            enemy.hitFlashTimer = 0.12f;
+
                             if (enemy.hp <= 0)
                                 enemy.alive = false;
                         }
@@ -1884,9 +1931,10 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
             
                         if (dx * dx + dy * dy <=
                             bombExplosionRadius * bombExplosionRadius) {
-            
+
                             boss.hp -= bombDamage;
-            
+                            boss.hitFlashTimer = 0.12f;
+
                             if (boss.hp <= 0)
                                 boss.alive = false;
                         }
@@ -1920,6 +1968,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                         enemies.push_back(reinforcement);
                     }
                   for (auto& enemy : enemies) {
+                        bool enemyWasAlive = enemy.alive;
                         EnemyAI::Update(enemy, player.pos, dt, enemies, spawnedEnemies, enemyShots);
                         Vec2 preClampPos = enemy.pos;
                         enemy.pos = room->ClampToRoom(enemy.pos, enemy.w, enemy.h);
@@ -1943,6 +1992,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                                 int thornDamage = player.hasThornMantle ? 2 : 1;
                                 player.spikedArmorTickTimer = thornCooldown;
                                 enemy.hp -= thornDamage;
+                                enemy.hitFlashTimer = 0.12f;
                                 if (enemy.hp <= 0) enemy.alive = false;
                             }
                             // Dash Strike: dashing through an enemy deals a chip of
@@ -1952,6 +2002,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                                 player.dashStrikeTickTimer = 0.08f;
                                 int dashDamage = std::max(2, player.damage / 3);
                                 enemy.hp -= dashDamage;
+                                enemy.hitFlashTimer = 0.12f;
                                 float kx = enemy.pos.x - player.pos.x;
                                 float ky = enemy.pos.y - player.pos.y;
                                 float klen = std::sqrt(kx * kx + ky * ky);
@@ -1963,6 +2014,10 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                             }
                         }
                         if (enemy.alive) anyAlive = true;
+                        if (enemyWasAlive && !enemy.alive) {
+                            SpawnDeathBurst({ enemy.pos.x + enemy.w * 0.5f, enemy.pos.y + enemy.h * 0.5f }, 0xFFFF7733);
+                            AddHitStop(0.04f);
+                        }
                     }
 
                                         if (!spawnedEnemies.empty()) {
@@ -1987,6 +2042,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                         enemies.clear();
                         enemyShots.clear();
                         playerShots.clear();
+                        deathParticles.clear();
                     }
                 } else if (room->type == RoomType::BOSS) {
                     std::vector<Enemy> spawnedBossAdds;
@@ -2000,6 +2056,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 
                     std::vector<Enemy> scratchSpawned; // boss-room adds never summon further adds
                     for (auto& add : enemies) {
+                        bool addWasAlive = add.alive;
                         EnemyAI::Update(add, player.pos, dt, enemies, scratchSpawned, enemyShots);
                         Vec2 preClampPos = add.pos;
                         add.pos = room->ClampToRoom(add.pos, add.w, add.h);
@@ -2023,8 +2080,13 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                                 int thornDamage = player.hasThornMantle ? 2 : 1;
                                 player.spikedArmorTickTimer = thornCooldown;
                                 add.hp -= thornDamage;
+                                add.hitFlashTimer = 0.12f;
                                 if (add.hp <= 0) add.alive = false;
                             }
+                        }
+                        if (addWasAlive && !add.alive) {
+                            SpawnDeathBurst({ add.pos.x + add.w * 0.5f, add.pos.y + add.h * 0.5f }, 0xFFFF7733);
+                            AddHitStop(0.04f);
                         }
                     }
                     enemies.erase(
@@ -2037,7 +2099,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 
                     ProjectileSystem::UpdateOrbiters(player, dt, &enemies, &boss);
 
-                    ProjectileSystem::UpdateAndCollideVsBoss(playerShots, boss, projectileSize, dt, &player);
+                    bool bossWasAlive = boss.alive;
+                    ProjectileSystem::UpdateAndCollideVsBoss(playerShots, boss, projectileSize, dt, &player, &enemies);
                     if (ProjectileSystem::UpdateAndCollideVsPlayer(enemyShots, player, projectileSize,
                                                                    invincibleDuration, dungeon.CurrentFloor(), dt)) {
                         AddScreenShake(0.14f, 2.0f);
@@ -2054,8 +2117,14 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                             int thornDamage = player.hasThornMantle ? 2 : 1;
                             player.spikedArmorTickTimer = thornCooldown;
                             boss.hp -= thornDamage;
+                            boss.hitFlashTimer = 0.12f;
                             if (boss.hp <= 0) { boss.hp = 0; boss.alive = false; }
                         }
+                    }
+
+                    if (bossWasAlive && !boss.alive) {
+                        SpawnDeathBurst({ boss.pos.x + boss.w * 0.5f, boss.pos.y + boss.h * 0.5f }, 0xFFFFE066, 18);
+                        AddHitStop(0.16f);
                     }
 
                     if (boss.alive) {
@@ -2083,6 +2152,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                         enemies.clear();
                         enemyShots.clear();
                         playerShots.clear();
+                        deathParticles.clear();
                         AddScreenShake(0.22f, 2.6f);
                         MetaProgression::RecordBossClear(dungeon.CurrentFloor(), defeatedBossIndex);
                         dungeon.LoadSettings("data/rooms.txt");
@@ -2349,9 +2419,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                             Input::IsDown('S') || Input::IsDown('D');
         bool playerFlipX = player.lastShootDir.x < -0.01f ||
                            (player.lastShootDir.x == 0.0f && player.facingDir.x < -0.01f);
+        float playerBob = playerMoving ? std::sin(worldTime * 10.0f) * 1.5f
+                                       : std::sin(worldTime * 3.0f) * 0.8f;
         DrawCenteredSprite(PlayerSprite(player, playerMoving),
                            player.pos.x + player.size * 0.5f,
-                           player.pos.y + player.size * 0.5f,
+                           player.pos.y + player.size * 0.5f + playerBob,
                            player.size * playerVisualScale,
                            player.size * playerVisualScale, shakeOffset, playerFlipX);
 
@@ -2388,10 +2460,13 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                 if (pickupSprite.sheet >= 0) {
                     float visualSize = (pickup.type == RoomPickupType::CHEST)
                         ? 22.0f : size * pickupVisualScale;
+                    float pickupPhase = worldTime * 3.4f + pickup.pos.x * 0.21f + pickup.pos.y * 0.17f;
+                    float pickupBob = std::sin(pickupPhase) * 1.2f;
+                    float pickupPulse = 1.0f + 0.10f * (0.5f + 0.5f * std::sin(pickupPhase * 1.6f));
                     DrawCenteredSprite(pickupSprite,
                                        pickup.pos.x + size * 0.5f,
-                                       pickup.pos.y + size * 0.5f,
-                                       visualSize, visualSize, shakeOffset);
+                                       pickup.pos.y + size * 0.5f + pickupBob,
+                                       visualSize, visualSize, shakeOffset, false, pickupPulse);
                 } else {
                     Renderer::DrawRect((int)(pickup.pos.x + shakeOffset.x), (int)(pickup.pos.y + shakeOffset.y),
                                        size, size, color);
@@ -2441,15 +2516,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
             float fusePct =
                 1.0f - (bomb.fuseTimer / bombFuseDuration);
 
-            uint32_t glow =
-                fusePct > 0.66f
-                    ? 0xFFFF3333
-                    : (fusePct > 0.33f
-                        ? 0xFFFFAA33
-                        : 0xFF666666);
+            float fuseFlickerRate = 3.0f + fusePct * 14.0f;
+            float bombPulse = 1.0f + fusePct * 0.5f * (0.5f + 0.5f * std::sin(worldTime * fuseFlickerRate));
 
             DrawCenteredSprite(MiscSprite(4), bomb.pos.x + 3.0f, bomb.pos.y + 3.0f,
-                               12.0f, 12.0f, shakeOffset);
+                               12.0f, 12.0f, shakeOffset, false, bombPulse);
         }
 
        if (roomPtr &&
@@ -2510,13 +2581,16 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                 } else {
                     int enemyIndex = EnemyDatabase::IndexOf(enemy.templateName);
                     if (enemyIndex >= 0) {
+                        float enemyBob = std::sin(enemy.animClock * 4.0f) * 1.0f;
+                        float enemyPulse = 1.0f + 0.08f * (0.5f + 0.5f * std::sin(enemy.animClock * 5.0f));
                         DrawCenteredSprite(EnemySprite(enemyIndex),
                                            enemy.pos.x + enemy.w * 0.5f,
-                                           enemy.pos.y + enemy.h * 0.5f,
+                                           enemy.pos.y + enemy.h * 0.5f + enemyBob,
                                            enemy.w * enemyVisualScale,
                                            enemy.h * enemyVisualScale, shakeOffset,
                                            (enemy.pos.x + enemy.w * 0.5f) >
-                                           (player.pos.x + player.size * 0.5f));
+                                           (player.pos.x + player.size * 0.5f),
+                                           enemyPulse);
                     } else {
                         Renderer::DrawRect((int)(enemy.pos.x + shakeOffset.x), (int)(enemy.pos.y + shakeOffset.y),
                                            (int)enemy.w, (int)enemy.h, color);
@@ -2539,12 +2613,15 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                                    boss.w * 1.8f, boss.h * 1.8f, shakeOffset);
             }
             if (boss.variant >= 0) {
+                float bossBob = std::sin(boss.animClock * 3.1f) * 2.0f;
+                float bossPulse = 1.0f + 0.16f * (0.5f + 0.5f * std::sin(boss.animClock * 4.4f));
                 DrawCenteredSprite(BossSprite(boss.variant),
                                    boss.pos.x + boss.w * 0.5f,
-                                   boss.pos.y + boss.h * 0.5f,
+                                   boss.pos.y + boss.h * 0.5f + bossBob,
                                    std::max(38.0f, boss.w * bossVisualScale),
                                    std::max(38.0f, boss.h * bossVisualScale), shakeOffset,
-                                   boss.pos.x + boss.w * 0.5f > player.pos.x + player.size * 0.5f);
+                                   boss.pos.x + boss.w * 0.5f > player.pos.x + player.size * 0.5f,
+                                   bossPulse);
             } else {
                 Renderer::DrawRect((int)(boss.pos.x + shakeOffset.x), (int)(boss.pos.y + shakeOffset.y),
                                    (int)boss.w, (int)boss.h, bossColor);
@@ -2555,6 +2632,16 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         ProjectileSystem::Draw(playerShots, (int)projectileSize, 0xFFFFFF00, shakeOffset);
         ProjectileSystem::DrawOrbiters(player, shakeOffset);
         ProjectileSystem::Draw(enemyShots, (int)projectileSize, 0xFFFF66FF, shakeOffset);
+
+        for (const auto& particle : deathParticles) {
+            float t = particle.life / particle.maxLife;
+            uint8_t r = (uint8_t)(((particle.color >> 16) & 0xFF) * t);
+            uint8_t g = (uint8_t)(((particle.color >> 8) & 0xFF) * t);
+            uint8_t b = (uint8_t)((particle.color & 0xFF) * t);
+            int pixelSize = (t > 0.5f) ? 2 : 1;
+            Renderer::DrawRect((int)(particle.pos.x + shakeOffset.x), (int)(particle.pos.y + shakeOffset.y),
+                               pixelSize, pixelSize, 0xFF000000 | (uint32_t(r) << 16) | (uint32_t(g) << 8) | b);
+        }
 
         HUD::DrawHealthBar(player);
         if (roomPtr) {

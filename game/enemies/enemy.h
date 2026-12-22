@@ -48,6 +48,7 @@ struct Enemy {
     AttackPattern attackPattern = AttackPattern::SINGLE;
     bool alive = true;
     float hitFlashTimer = 0.0f;
+    float animClock = 0.0f;
     char templateName[32] = {};
 
     float shootTimer = 0.0f;

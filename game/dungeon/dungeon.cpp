@@ -1373,8 +1373,25 @@ bool Dungeon::Generate(uint32_t seed, int floorNumber) {
             }
 
             if (themedVariants.empty()) {
+                // Weight toward the current floor's own tier instead of
+                // sampling uniformly across every tier unlocked so far -
+                // otherwise a floor-4 boss room is just as likely to hand
+                // back a tier-1 boss as the floor-4 one it's meant to show.
+                std::vector<std::pair<int, int>> weighted;
                 for (int v = 0; v < MAX_BOSS_TEMPLATES; ++v) {
-                    if (BOSS_VARIANT_TIER[v] <= currentFloor) themedVariants.push_back(v);
+                    if (BOSS_VARIANT_TIER[v] > currentFloor) continue;
+                    int weight = std::max(1, 8 - std::abs(BOSS_VARIANT_TIER[v] - currentFloor) * 2);
+                    weighted.push_back({ v, weight });
+                }
+                if (!weighted.empty()) {
+                    int totalWeight = 0;
+                    for (const auto& w : weighted) totalWeight += w.second;
+                    int roll = RNG::Range(0, totalWeight - 1);
+                    for (const auto& w : weighted) {
+                        roll -= w.second;
+                        if (roll < 0) return w.first;
+                    }
+                    return weighted.back().first;
                 }
             }
             if (themedVariants.empty()) return 0;
@@ -1391,14 +1408,12 @@ bool Dungeon::Generate(uint32_t seed, int floorNumber) {
 
         const int enemyCount = EnemyDatabase::Count();
         const int maxEnemyTier = std::max(1, EnemyDatabase::MaxTier());
-        const float floorProgress = (totalFloors > 1)
-            ? (float)(currentFloor - 1) / (float)(totalFloors - 1)
-            : 0.0f;
-        const int allowedEnemyTier = std::clamp(
-            1 + (int)std::lround(floorProgress * (float)(maxEnemyTier - 1)),
-            1,
-            maxEnemyTier
-        );
+        // Tier N unlocks on floor N (capped at the highest tier authored) so
+        // "floor 4" and "tier 4" content actually line up - the previous
+        // curve smoothed this across total_floors and didn't unlock tier 4
+        // until floor 5 (tier 5 until floor 6), which is why floors 4/5 kept
+        // feeling like recycled floor-3 content despite that data existing.
+        const int allowedEnemyTier = std::clamp(currentFloor, 1, maxEnemyTier);
         const int itemCount = ItemDatabase::Count();
 
         std::vector<int> eligibleEnemyIndices;

@@ -31,7 +31,7 @@ void SetPixel(int x, int y, uint32_t colorRGBA);
 void DrawRect(int x, int y, int w, int h, uint32_t colorRGBA);
 bool LoadSheet(int sheetId, const wchar_t* path);
 bool GetSheetSize(int sheetId, int& width, int& height);
-void DrawSprite(const Sprite& sprite, int x, int y, int w, int h, bool flipX = false);
+void DrawSprite(const Sprite& sprite, int x, int y, int w, int h, bool flipX = false, float brightness = 1.0f);
 Sprite MakeSprite(int sheetId, int x, int y, int w, int h, int pivotX = 0, int pivotY = 0);
 Sprite MakeGridSprite(int sheetId, int index0, int cols, int rows);
 Sprite MakeScaledSprite(int sheetId, int x, int y, int w, int h, int referenceW, int referenceH);

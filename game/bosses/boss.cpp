@@ -338,6 +338,7 @@ namespace BossAI {
 void Update(Boss& boss, Vec2 playerPos, float dt, std::vector<Projectile>& bossProjectiles,
             const std::vector<Enemy>& roomAdds, std::vector<Enemy>& spawnedAdds) {
     if (!boss.alive) return;
+    boss.animClock += dt;
     if (boss.attackDelayRemaining > 0.0f) {
         boss.attackDelayRemaining -= dt;
     }
@@ -397,6 +398,19 @@ void Update(Boss& boss, Vec2 playerPos, float dt, std::vector<Projectile>& bossP
 
         if (boss.IsFrozen()) return; // frozen: no movement, no attacks, hazards/status still tick above
 
+    // Phase Swap: Mirrorfiend periodically flips to the opposite side of the
+    // player and fires on arrival, forcing a constant reposition instead of
+    // letting the player settle into one spot - fits its mirror theme.
+    if (templateData && std::strcmp(templateData->name, "Mirrorfiend") == 0 && !boss.isCharging) {
+        boss.mirrorPhaseTimer -= dt;
+        if (boss.mirrorPhaseTimer <= 0.0f) {
+            boss.mirrorPhaseTimer = (boss.phase == 2) ? 2.4f : 3.2f;
+            boss.pos.x = playerPos.x - (boss.pos.x - playerPos.x);
+            boss.pos.y = playerPos.y - (boss.pos.y - playerPos.y);
+            FireRadialBurst(boss, bossProjectiles);
+        }
+    }
+
     if (boss.isVortexPulling) {
         boss.vortexPullTimeRemaining -= dt;
 
@@ -438,6 +452,18 @@ void Update(Boss& boss, Vec2 playerPos, float dt, std::vector<Projectile>& bossP
                 ? Vec2{ (boss.pos.y < 90.0f) ? 1.0f : -1.0f, 0.0f }
                 : Vec2{ 0.0f, (boss.pos.x < 160.0f) ? 1.0f : -1.0f };
             dir = Normalize({ dir.x * 0.35f + patrol.x * 0.65f, dir.y * 0.35f + patrol.y * 0.65f });
+        } else if (std::strcmp(templateData->name, "WebMother") == 0) {
+            // Skitter: an erratic perpendicular weave layered on top of the
+            // normal approach, making it hard to pin down or predict - fits
+            // a spider that scuttles sideways rather than walking straight in.
+            Vec2 perp = { -dir.y, dir.x };
+            float weave = std::sin(boss.animClock * 5.0f) * 0.85f;
+            dir = Normalize({ dir.x + perp.x * weave, dir.y + perp.y * weave });
+        } else if (std::strcmp(templateData->name, "IronSaint") == 0 && boss.phase == 2) {
+            // Anchor: once wounded it plants itself and stops chasing,
+            // turning into a stationary bullet-hell turret the player has
+            // to approach on their own terms instead of kiting.
+            dir = { 0.0f, 0.0f };
         }
     }
     float slowScale = (boss.stickyTimer > 0.0f) ? boss.stickySpeedMultiplier : 1.0f;

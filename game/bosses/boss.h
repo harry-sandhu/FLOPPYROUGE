@@ -44,6 +44,7 @@ struct Boss {
     int variant = 0;
     bool alive = true;
     float hitFlashTimer = 0.0f;
+    float animClock = 0.0f;
 
     float driftSpeed = 15.0f;
 
@@ -54,6 +55,7 @@ struct Boss {
     bool isVortexPulling = false;
     float vortexPullTimeRemaining = 0.0f;
     bool isDragonFinale = false;
+    float mirrorPhaseTimer = 2.6f;
 
     bool isCharging = false;
     Vec2 chargeDir = { 0.0f, 0.0f };

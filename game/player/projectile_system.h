@@ -22,7 +22,7 @@ namespace ProjectileSystem {
                                  std::vector<Projectile>& enemyProjectiles, float dt, Player* player = nullptr);
 
     void UpdateAndCollideVsBoss(std::vector<Projectile>& projectiles, Boss& boss, float projectileSize, float dt,
-                                Player* player = nullptr);
+                                Player* player = nullptr, std::vector<Enemy>* roomEnemies = nullptr);
 
     bool UpdateAndCollideVsPlayer(std::vector<Projectile>& projectiles, Player& player, float projectileSize,
                                   float invincibleDuration, int currentFloor, float dt);
