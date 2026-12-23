@@ -50,9 +50,13 @@ namespace {
                     float phase = std::fmod(t * leadFreq, 1.0f);
                     sample += SquareWave(phase) * 0.18f;
                 }
-                // Short per-step pluck decay so the loop doesn't sound like a flat drone.
+                // Pluck envelope that actually reaches ~0 before the step ends, so
+                // adjacent steps (and the bar-loop seam) don't meet mid-amplitude and
+                // click on the square wave's discontinuity.
                 float stepProgress = (float)i / (float)samplesPerStep;
-                float envelope = 1.0f - stepProgress * 0.35f;
+                float attack = std::min(1.0f, stepProgress * 40.0f);
+                float release = std::min(1.0f, (1.0f - stepProgress) * 5.0f);
+                float envelope = attack * release;
                 sample *= envelope;
                 out[(size_t)(step * samplesPerStep + i)] =
                     (int16_t)std::clamp(sample * 32767.0f, -32767.0f, 32767.0f);

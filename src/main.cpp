@@ -2638,6 +2638,13 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 
         if (roomPtr && roomPtr->type == RoomType::BOSS && boss.alive) {
             const BossTemplate* bossTemplate = BossDatabase::Get(boss.variant % std::max(1, BossDatabase::Count()));
+            // Nullsire's blink and Frostgrip's hazard trail used to land with zero
+            // warning; reuse their own movement timers (set in boss.cpp) as a
+            // telegraph window so a strobe shows just before the hit lands,
+            // matching the telegraph other bosses already get via isCharging.
+            bool isTelegraphing = bossTemplate &&
+                ((std::strcmp(bossTemplate->name, "Nullsire") == 0 && boss.blinkTimer < 0.25f) ||
+                 (std::strcmp(bossTemplate->name, "Frostgrip") == 0 && boss.trailTimer < 0.2f));
             uint32_t baseColor = 0xFFAA33FF;
             if (boss.variant == 1) baseColor = 0xFFFF9933;
             if (boss.variant == 2) baseColor = 0xFF33FFCC;
@@ -2651,7 +2658,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
             }
             if (boss.variant >= 0) {
                 float bossBob = std::sin(boss.animClock * 3.1f) * 2.0f;
-                float bossPulse = 1.0f + 0.16f * (0.5f + 0.5f * std::sin(boss.animClock * 4.4f));
+                float bossPulse = isTelegraphing
+                    ? 1.0f + 0.9f * std::abs(std::sin(worldTime * 24.0f))
+                    : 1.0f + 0.16f * (0.5f + 0.5f * std::sin(boss.animClock * 4.4f));
                 static const int kBossAnimCycle[4] = { 0, 1, 0, 2 };
                 int bossFrame = kBossAnimCycle[(int)(boss.animClock * 5.0f) % 4];
                 DrawCenteredSprite(BossSprite(boss.variant, bossFrame),
@@ -2665,7 +2674,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                 Renderer::DrawRect((int)(boss.pos.x + shakeOffset.x), (int)(boss.pos.y + shakeOffset.y),
                                    (int)boss.w, (int)boss.h, bossColor);
             }
-            HUD::DrawBossHealthBar(boss, bossTemplate ? bossTemplate->name : nullptr);
+            HUD::DrawBossHealthBar(boss, bossTemplate ? bossTemplate->name : nullptr, worldTime);
         }
 
         ProjectileSystem::Draw(playerShots, (int)projectileSize, 0xFFFFFF00, shakeOffset);
@@ -2682,11 +2691,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                                pixelSize, pixelSize, 0xFF000000 | (uint32_t(r) << 16) | (uint32_t(g) << 8) | b);
         }
 
-        HUD::DrawHealthBar(player);
+        HUD::DrawHealthBar(player, worldTime);
         if (roomPtr) {
             HUD::DrawRunStatus(dungeon, player, *roomPtr, (roomPtr->type == RoomType::BOSS && boss.alive) ? &boss : nullptr);
         }
-        if (state == GameState::GAME_OVER) HUD::DrawGameOverBanner();
+        if (state == GameState::GAME_OVER) HUD::DrawGameOverBanner(dungeon.CurrentFloor(), player.CoinValue());
         if (roomPtr && roomClearedTimer > 0.0f &&
             (roomPtr->type == RoomType::NORMAL ||
              roomPtr->IsEnemyCurseRoom()) &&

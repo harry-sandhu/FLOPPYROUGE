@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstring>
 #include <climits>
+#include <cmath>
+#include <algorithm>
 #include <queue>
 
 namespace HUD {
@@ -96,6 +98,16 @@ namespace {
         Renderer::DrawRect(x + w - 1, y, 1, h, color);
     }
 
+    // Shared panel chrome reused across every screen: dark fill, accent hairline on
+    // top, cooler hairline on bottom, so all HUD/menu surfaces read as one system.
+    void DrawPanel(int x, int y, int w, int h, uint32_t accentColor) {
+        Renderer::DrawRect(x, y, w, h, 0xE60B0D14);
+        Renderer::DrawRect(x, y, w, 1, accentColor);
+        Renderer::DrawRect(x, y + h - 1, w, 1, 0xFF42638F);
+        Renderer::DrawRect(x, y, 1, h, 0xFF2A2F3C);
+        Renderer::DrawRect(x + w - 1, y, 1, h, 0xFF2A2F3C);
+    }
+
     const char* RoomTypeName(RoomType type) {
         switch (type) {
             case RoomType::START:    return "START";
@@ -133,8 +145,13 @@ namespace {
     }
 }
 
-void DrawHealthBar(const Player& player) {
-    Text::DrawString("HP", 5, 5, 0xFFCCCCCC, 1);
+void DrawHealthBar(const Player& player, float time) {
+    DrawPanel(0, 0, 100, 80, 0xFF42638F);
+
+    bool critical = player.hp <= 2 && player.hp > 0;
+    bool flashOn = !critical || std::fmod(time, 0.5f) < 0.3f;
+
+    Text::DrawString("HP", 5, 5, critical && flashOn ? 0xFFFF5555 : 0xFFCCCCCC, 1);
     int hearts = std::max(1, player.maxHp / 2);
     for (int i = 0; i < hearts; ++i) {
         int x = 18 + i * 9;
@@ -142,6 +159,11 @@ void DrawHealthBar(const Player& player) {
         int state = 0;
         if (hpLeft >= 2) state = 2;
         else if (hpLeft == 1) state = 1;
+        if (critical && state > 0 && !flashOn) {
+            // Low-HP warning: the last heart(s) strobe dark instead of staying lit.
+            DrawPickupIcon(5, x - 1, 2, 9);
+            continue;
+        }
         DrawPickupIcon(state == 1 ? 5 : state == 2 ? 6 : 5, x - 1, 2, 9);
     }
 }
@@ -184,56 +206,14 @@ void DrawRunStatus(const Dungeon& dungeon, const Player& player, const Room& roo
     std::snprintf(line, sizeof(line), "%d", player.bombCount);
     Text::DrawString(line, 16, 63, 0xFFFF9B66, 1);
 
-    bool hasAnyFx = player.hasHomingShots || player.poisonChance > 0.0f || player.stickyChance > 0.0f ||
-        player.piercingChance > 0.0f || player.explosiveChance > 0.0f || player.burnChance > 0.0f ||
-        player.freezeChance > 0.0f || player.magnetChance > 0.0f || player.boomerangChance > 0.0f ||
-        player.growingChance > 0.0f || player.shrinkingChance > 0.0f || player.chainChance > 0.0f ||
-        player.gravityChance > 0.0f || player.vortexChance > 0.0f || player.critChance > 0.0f ||
-        player.lifestealChance > 0.0f || player.markChance > 0.0f || player.wallBounceChance > 0.0f ||
-        player.enemyBounceChance > 0.0f || player.splitChance > 0.0f || player.hasVoidHeart ||
-        player.hasTwinSoul || player.hasParasiteCore || player.hasLastShot || player.hasDevastator ||
-        player.hasInfiniteLoop || player.hasChaosEngine || player.hasSatellites || player.hasChargedShots ||
-        player.hasBurstShots || player.hasMirrorWard || player.hasPhoenixFeather;
-
-    if (hasAnyFx) {
-        char fx[160] = {};
-        std::snprintf(fx, sizeof(fx), "FX%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s",
-                      player.hasHomingShots ? " HOM" : "",
-                      player.poisonChance > 0.0f ? " P" : "",
-                      player.stickyChance > 0.0f ? " S" : "",
-                      player.piercingChance > 0.0f ? " PI" : "",
-                      player.explosiveChance > 0.0f ? " EX" : "",
-                      player.burnChance > 0.0f ? " BRN" : "",
-                      player.freezeChance > 0.0f ? " FRZ" : "",
-                      player.magnetChance > 0.0f ? " MAG" : "",
-                      player.boomerangChance > 0.0f ? " BOO" : "",
-                      player.chainChance > 0.0f ? " CHN" : "",
-                      player.gravityChance > 0.0f || player.vortexChance > 0.0f ? " GRV" : "",
-                      player.critChance > 0.0f ? " CRT" : "",
-                      player.lifestealChance > 0.0f ? " LIF" : "",
-                      player.markChance > 0.0f ? " MRK" : "",
-                      player.wallBounceChance > 0.0f ? " RIC" : "",
-                      player.enemyBounceChance > 0.0f ? " RUB" : "",
-                      player.splitChance > 0.0f ? " SPL" : "",
-                      player.hasVoidHeart ? " VOID" : "",
-                      player.hasTwinSoul ? " TWIN" : "",
-                      player.hasMirrorWard ? " WARD" : "",
-                      player.hasPhoenixFeather ? " 1UP" : "",
-                      (player.hasParasiteCore || player.hasLastShot || player.hasDevastator ||
-                       player.hasInfiniteLoop || player.hasChaosEngine || player.hasSatellites ||
-                       player.hasChargedShots || player.hasBurstShots) ? " +" : "");
-        // Active modifiers are represented by the item/inventory screen.
-    }
+    // Full effect names are shown on the pause screen's "ACTIVE EFFECTS" legend;
+    // during gameplay the boss nameplate (DrawBossHealthBar) already owns the
+    // top-center line, so there's nothing further to draw here when a boss is up.
+    (void)boss;
 
     if (player.pickupMessageTimer > 0.0f && player.pickupName[0] != '\0') {
         std::snprintf(line, sizeof(line), "PICKUP %s", player.pickupName);
         CenterText(line, 72, 0xFFFFFF88, 1);
-    }
-
-    if (boss && boss->alive) {
-        std::snprintf(line, sizeof(line), "BOSS PHASE %d%s", boss->phase, boss->isCharging ? " CHARGE" : "");
-        int w = Text::MeasureWidth(line, 1);
-        Text::DrawString(line, (320 - w) / 2, 16, 0xFFFFFFFF, 1);
     }
 }
 
@@ -261,17 +241,16 @@ void DrawItemPreview(const char* name, const char* desc) {
     Renderer::GetSheetSize(Renderer::kLobbySheetId, lobbyW, lobbyH);
     Renderer::DrawSprite(Renderer::MakeSprite(Renderer::kLobbySheetId, 0, 0, lobbyW, lobbyH),
                          0, 0, 320, 180);
-    Renderer::DrawRect(0, 128, 320, 52, 0xE6090A10);
-    Renderer::DrawRect(0, 128, 320, 1, 0xFFFFB347);
+    DrawPanel(0, 128, 320, 52, 0xFFFFB347);
 
     const char* subtitle = "A PIXEL DUNGEON RUN";
     int subtitleW = Text::MeasureWidth(subtitle, 1);
-    Text::DrawString(subtitle, (320 - subtitleW) / 2, 134, 0xFFFFD16A, 1);
+    Text::DrawString(subtitle, (320 - subtitleW) / 2, 131, 0xFFFFD16A, 1);
 
-    CenterText("ENTER  START RUN", 146, 0xFFFFFFFF, 1);
-    CenterText("WASD MOVE   ARROWS AIM", 157, 0xFFEAEAEA, 1);
-    CenterText("SPACE DASH", 168, 0xFFB9C7E8, 1);
-
+    CenterText("ENTER  START RUN", 141, 0xFFFFFFFF, 1);
+    CenterText("WASD MOVE   ARROWS AIM", 150, 0xFFEAEAEA, 1);
+    CenterText("SPACE DASH   B BOMB", 159, 0xFFB9C7E8, 1);
+    CenterText("WALK INTO ITEMS TO PICK THEM UP", 168, 0xFF8FA6CC, 1);
 }
 
 void DrawFloorTransition(int floor, int maxFloors, const char* treasureLine, bool canContinue) {
@@ -304,22 +283,27 @@ void DrawFloorTransition(int floor, int maxFloors, const char* treasureLine, boo
     CenterText(prompt, 140, 0xFFFFFFFF, 1);
 }
 
-void DrawGameOverBanner() {
-    const char* msg = "GAME OVER - PRESS R";
-    int w = Text::MeasureWidth(msg, 1);
-    Text::DrawString(msg, (320 - w) / 2, 85, 0xFFFF4444, 1);
+void DrawGameOverBanner(int floorReached, int coinsCollected) {
+    Renderer::DrawRect(0, 0, 320, 180, 0xB3000000);
+    DrawPanel(60, 56, 200, 70, 0xFFFF4444);
+
+    CenterText("GAME OVER", 64, 0xFFFF4444, 2);
+    char line[64];
+    std::snprintf(line, sizeof(line), "REACHED FLOOR %d", floorReached);
+    CenterText(line, 86, 0xFFEAEAEA, 1);
+    std::snprintf(line, sizeof(line), "%d COINS COLLECTED", coinsCollected);
+    CenterText(line, 97, 0xFFFFD16A, 1);
+    CenterText("PRESS R TO RESTART", 112, 0xFFFFFFFF, 1);
 }
 
 void DrawRoomClearedBanner() {
-    const char* msg = "ROOM CLEARED";
-    int w = Text::MeasureWidth(msg, 1);
-    Text::DrawString(msg, (320 - w) / 2, 85, 0xFF44FF88, 1);
+    int w = Text::MeasureWidth("ROOM CLEARED", 1);
+    DrawPanel((320 - w) / 2 - 8, 77, w + 16, 16, 0xFF44FF88);
+    CenterText("ROOM CLEARED", 82, 0xFF44FF88, 1);
 }
 
 void DrawPauseScreen(const Player& player) {
-    Renderer::DrawRect(30, 20, 260, 140, 0xFF0B0D14);
-    Renderer::DrawRect(30, 20, 260, 2, 0xFFFFB347);
-    Renderer::DrawRect(30, 158, 260, 2, 0xFF42638F);
+    DrawPanel(30, 20, 260, 140, 0xFFFFB347);
     CenterText("PAUSED", 30, 0xFFFFD16A, 2);
     CenterText("P  RESUME", 54, 0xFFFFFFFF, 1);
     CenterText("INVENTORY", 72, 0xFF9FC5FF, 1);
@@ -338,21 +322,69 @@ void DrawPauseScreen(const Player& player) {
         }
         if ((int)player.ownedItemIds.size() > 5) CenterText("... MORE ITEMS ...", 140, 0xFF888899, 1);
     }
-    CenterText("SETTINGS: P RESUME", 150, 0xFF7788AA, 1);
+
+    // FX legend: translate the cryptic HUD abbreviations into plain words for
+    // whichever effects the player currently has active.
+    bool anyFx = player.hasHomingShots || player.poisonChance > 0.0f || player.stickyChance > 0.0f ||
+        player.piercingChance > 0.0f || player.explosiveChance > 0.0f || player.burnChance > 0.0f ||
+        player.freezeChance > 0.0f || player.magnetChance > 0.0f || player.boomerangChance > 0.0f ||
+        player.chainChance > 0.0f || player.gravityChance > 0.0f || player.vortexChance > 0.0f ||
+        player.critChance > 0.0f || player.lifestealChance > 0.0f || player.markChance > 0.0f ||
+        player.wallBounceChance > 0.0f || player.enemyBounceChance > 0.0f || player.splitChance > 0.0f ||
+        player.hasVoidHeart || player.hasTwinSoul || player.hasMirrorWard || player.hasPhoenixFeather;
+
+    if (anyFx) {
+        CenterText("ACTIVE EFFECTS", 143, 0xFF9FC5FF, 1);
+        char fxLine[200] = {};
+        auto appendFx = [&](bool active, const char* label) {
+            if (!active) return;
+            size_t len = std::strlen(fxLine);
+            if (len > 0 && len + 2 < sizeof(fxLine)) { fxLine[len] = ','; fxLine[len + 1] = ' '; fxLine[len + 2] = '\0'; }
+            std::snprintf(fxLine + std::strlen(fxLine), sizeof(fxLine) - std::strlen(fxLine), "%s", label);
+        };
+        appendFx(player.hasHomingShots, "Homing");
+        appendFx(player.poisonChance > 0.0f, "Poison");
+        appendFx(player.stickyChance > 0.0f, "Sticky");
+        appendFx(player.piercingChance > 0.0f, "Piercing");
+        appendFx(player.explosiveChance > 0.0f, "Explosive");
+        appendFx(player.burnChance > 0.0f, "Burn");
+        appendFx(player.freezeChance > 0.0f, "Freeze");
+        appendFx(player.magnetChance > 0.0f, "Magnet");
+        appendFx(player.boomerangChance > 0.0f, "Boomerang");
+        appendFx(player.chainChance > 0.0f, "Chain");
+        appendFx(player.gravityChance > 0.0f || player.vortexChance > 0.0f, "Gravity");
+        appendFx(player.critChance > 0.0f, "Crit");
+        appendFx(player.lifestealChance > 0.0f, "Lifesteal");
+        appendFx(player.markChance > 0.0f, "Mark");
+        appendFx(player.wallBounceChance > 0.0f, "Ricochet");
+        appendFx(player.enemyBounceChance > 0.0f, "Rubber");
+        appendFx(player.splitChance > 0.0f, "Split");
+        appendFx(player.hasVoidHeart, "Void Heart");
+        appendFx(player.hasTwinSoul, "Twin Soul");
+        appendFx(player.hasMirrorWard, "Mirror Ward");
+        appendFx(player.hasPhoenixFeather, "Phoenix Feather");
+        CenterText(fxLine, 150, 0xFFEAEAEA, 1);
+    } else {
+        CenterText("SETTINGS: P RESUME", 150, 0xFF7788AA, 1);
+    }
 }
 
-void DrawBossHealthBar(const Boss& boss, const char* bossName) {
+void DrawBossHealthBar(const Boss& boss, const char* bossName, float time) {
     const char* name = (bossName && bossName[0] != '\0') ? bossName : "BOSS";
-    char line[64];
-    std::snprintf(line, sizeof(line), "%s  PHASE %d%s", name, boss.phase, boss.isCharging ? " CHARGE" : "");
-    int w = Text::MeasureWidth(line, 1);
-    Text::DrawString(line, (320 - w) / 2, 0, 0xFFFFFFFF, 1);
+    bool strobeOn = !boss.isCharging || std::fmod(time, 0.2f) < 0.1f;
 
     int barWidth = 200;
-    int fillWidth = (int)(barWidth * (boss.hp / (float)boss.maxHp));
     int barX = (320 - barWidth) / 2;
-    Renderer::DrawRect(barX, 8, barWidth, 5, 0xFF444444);
-    Renderer::DrawRect(barX, 8, fillWidth, 5, 0xFFAA33FF);
+    DrawPanel(barX - 6, 0, barWidth + 12, 16, boss.isCharging && strobeOn ? 0xFFFF3399 : 0xFFAA33FF);
+
+    char line[64];
+    std::snprintf(line, sizeof(line), "%s  PHASE %d%s", name, boss.phase, boss.isCharging ? " CHARGE!" : "");
+    int w = Text::MeasureWidth(line, 1);
+    Text::DrawString(line, (320 - w) / 2, 2, boss.isCharging && strobeOn ? 0xFFFF3399 : 0xFFFFFFFF, 1);
+
+    int fillWidth = (int)(barWidth * (boss.hp / (float)boss.maxHp));
+    Renderer::DrawRect(barX, 10, barWidth, 5, 0xFF444444);
+    Renderer::DrawRect(barX, 10, fillWidth, 5, boss.isCharging && strobeOn ? 0xFFFF3399 : 0xFFAA33FF);
 }
 
 void DrawFloorMap(const Dungeon& dungeon, const Player& player) {
@@ -432,11 +464,7 @@ void DrawFloorMap(const Dungeon& dungeon, const Player& player) {
     const int mapX = 320 - mapW - 6;
     const int mapY = 14;
 
-    Renderer::DrawRect(mapX - 3, mapY - 3, mapW + 6, mapH + 6, 0xFF111111);
-    Renderer::DrawRect(mapX - 2, mapY - 2, mapW + 4, 1, 0xFF444444);
-    Renderer::DrawRect(mapX - 2, mapY + mapH + 1, mapW + 4, 1, 0xFF444444);
-    Renderer::DrawRect(mapX - 2, mapY - 2, 1, mapH + 4, 0xFF444444);
-    Renderer::DrawRect(mapX + mapW + 1, mapY - 2, 1, mapH + 4, 0xFF444444);
+    DrawPanel(mapX - 3, mapY - 3, mapW + 6, mapH + 6, 0xFF42638F);
     Text::DrawString("MAP", mapX, 5, 0xFFFFD16A, 1);
 
     auto CellOrigin = [&](const Room& room) {
