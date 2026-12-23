@@ -70,6 +70,23 @@ void DrawChar(char c, int x, int y, uint32_t color, int scale) {
     const Glyph* g = GetGlyph(c);
     if (!g) return;
 
+    // Solid 1px outline behind every glyph so small text reads as bold and
+    // stays legible over busy backgrounds -- classic arcade-marquee look.
+    constexpr uint32_t kOutline = 0xFF000000;
+    constexpr int kOffsets[8][2] = {
+        {-1,-1}, {0,-1}, {1,-1},
+        {-1, 0},         {1, 0},
+        {-1, 1}, {0, 1}, {1, 1},
+    };
+    for (auto& off : kOffsets) {
+        for (int row = 0; row < 7; ++row) {
+            for (int col = 0; col < 5; ++col) {
+                bool on = (g->rows[row] >> (4 - col)) & 1;
+                if (on) Renderer::DrawRect(x + col * scale + off[0], y + row * scale + off[1], scale, scale, kOutline);
+            }
+        }
+    }
+
     for (int row = 0; row < 7; ++row) {
         for (int col = 0; col < 5; ++col) {
             bool on = (g->rows[row] >> (4 - col)) & 1;
