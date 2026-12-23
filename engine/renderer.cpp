@@ -9,7 +9,9 @@ using namespace Gdiplus;
 namespace {
     HWND g_hwnd = nullptr;
     std::vector<uint32_t> g_framebuffer;
+    std::vector<uint32_t> g_framebuffer2x;
     BITMAPINFO g_bmi = {};
+    BITMAPINFO g_bmi2x = {};
     ULONG_PTR g_gdiplusToken = 0;
 
     struct Sheet {
@@ -31,6 +33,7 @@ namespace Renderer {
 bool Init(HWND hwnd) {
     g_hwnd = hwnd;
     g_framebuffer.assign(kInternalWidth * kInternalHeight, 0xFF000000);
+    g_framebuffer2x.assign((kInternalWidth * 2) * (kInternalHeight * 2), 0xFF000000);
 
     GdiplusStartupInput startupInput;
     GdiplusStartup(&g_gdiplusToken, &startupInput, nullptr);
@@ -41,6 +44,13 @@ bool Init(HWND hwnd) {
     g_bmi.bmiHeader.biPlanes      = 1;
     g_bmi.bmiHeader.biBitCount    = 32;
     g_bmi.bmiHeader.biCompression = BI_RGB;
+
+    g_bmi2x.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+    g_bmi2x.bmiHeader.biWidth       = kInternalWidth * 2;
+    g_bmi2x.bmiHeader.biHeight      = -(kInternalHeight * 2); // negative = top-down
+    g_bmi2x.bmiHeader.biPlanes      = 1;
+    g_bmi2x.bmiHeader.biBitCount    = 32;
+    g_bmi2x.bmiHeader.biCompression = BI_RGB;
 
     return true;
 }
@@ -191,6 +201,38 @@ void DrawSprite(const Sprite& sprite, int x, int y, int w, int h, bool flipX, fl
     }
 }
 
+namespace {
+    // Scale2x (AdvMAME2x): smooths diagonal/curved pixel-art edges into a
+    // crisper 2x2 block instead of a hard stairstep, without blurring flat
+    // color regions or text.
+    void Scale2x() {
+        const int w = kInternalWidth;
+        const int h = kInternalHeight;
+        const int w2 = w * 2;
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                uint32_t e = g_framebuffer[y * w + x];
+                uint32_t b = (y > 0)     ? g_framebuffer[(y - 1) * w + x] : e;
+                uint32_t d = (x > 0)     ? g_framebuffer[y * w + (x - 1)] : e;
+                uint32_t f = (x < w - 1) ? g_framebuffer[y * w + (x + 1)] : e;
+                uint32_t hh = (y < h - 1) ? g_framebuffer[(y + 1) * w + x] : e;
+
+                uint32_t e0 = (d == b && b != f && d != hh) ? d : e;
+                uint32_t e1 = (b == f && b != d && f != hh) ? f : e;
+                uint32_t e2 = (d == hh && d != b && hh != f) ? d : e;
+                uint32_t e3 = (hh == f && hh != d && f != b) ? f : e;
+
+                int ox = x * 2;
+                int oy = y * 2;
+                g_framebuffer2x[oy * w2 + ox]         = e0;
+                g_framebuffer2x[oy * w2 + ox + 1]     = e1;
+                g_framebuffer2x[(oy + 1) * w2 + ox]   = e2;
+                g_framebuffer2x[(oy + 1) * w2 + ox + 1] = e3;
+            }
+        }
+    }
+}
+
 void Present() {
     HDC hdc = GetDC(g_hwnd);
 
@@ -199,12 +241,14 @@ void Present() {
     int destW = clientRect.right - clientRect.left;
     int destH = clientRect.bottom - clientRect.top;
 
+    Scale2x();
+
     SetStretchBltMode(hdc, COLORONCOLOR); // nearest-neighbor, no blending
     StretchDIBits(
         hdc,
         0, 0, destW, destH,
-        0, 0, kInternalWidth, kInternalHeight,
-        g_framebuffer.data(), &g_bmi,
+        0, 0, kInternalWidth * 2, kInternalHeight * 2,
+        g_framebuffer2x.data(), &g_bmi2x,
         DIB_RGB_COLORS, SRCCOPY
     );
 
@@ -213,6 +257,7 @@ void Present() {
 
 void Shutdown() {
     g_framebuffer.clear();
+    g_framebuffer2x.clear();
     g_sheets.clear();
     if (g_gdiplusToken) {
         GdiplusShutdown(g_gdiplusToken);
